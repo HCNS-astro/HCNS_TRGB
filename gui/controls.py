@@ -1089,9 +1089,11 @@ class UncertaintyPanel(QWidget):
             return
         e = out.err_budget
         if e is None:
-            self.text.setText(
-                "No error budget: the tip railed at a fit bound (corner "
-                "solution; no distance or uncertainties quoted).")
+            why = ("the tip railed at a fit bound (corner solution"
+                   if "m_trgb" in out.railed else
+                   "no tip detected (jump amplitude b = 0")
+            self.text.setText(f"No error budget: {why}; no distance or "
+                              f"uncertainties quoted).")
             return
         have_total = out.mu_minus is not None
 
@@ -1276,7 +1278,16 @@ class ResultsPanel(QWidget):
                 f"<b>TIP RAILED</b> at the {edge} fit edge ({out.tip:.2f}): "
                 f"not a likelihood maximum, so no distance is quoted. "
                 f"To fix, {fix} and re-run.")
-        shape_railed = [p for p in out.railed if p != "m_trgb"]
+        if out.no_jump:
+            lines.append(
+                f"<b>NO TIP DETECTED</b>: jump amplitude b = {out.b:.3f} "
+                f"(its lower bound): the fitted LF has no step at "
+                f"{out.tip:.2f}, only a slope change, so no distance is "
+                f"quoted. Check the selection, the background subtraction "
+                f"and the fit window.")
+        # b = 0 is reported above; b at its upper bound still lands here
+        shape_railed = [p for p in out.railed if p != "m_trgb"
+                        and not (p == "b" and out.no_jump)]
         if shape_railed:
             lines.append(
                 f"Warning: shape parameter(s) "
