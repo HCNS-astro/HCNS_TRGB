@@ -12,6 +12,9 @@ constrained layout, which would allocate different top space for the LF's
 second x-axis), and their widget stacks lose the same pixels above and below
 the canvas (the LF's bin-width row and the CMD's isochrone-controls row share
 one fixed height), so the two magnitude scales line up row-for-row on screen.
+The CMD box's shape is locked (CMD_MAG_ASPECT); where that shortens the box
+in a narrow panel, the LF axes follow its drawn extent (magSpanChanged ->
+set_mag_span).
 """
 
 import numpy as np
@@ -23,8 +26,8 @@ from matplotlib.figure import Figure
 from matplotlib.widgets import LassoSelector
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDoubleSpinBox,
-                               QHBoxLayout, QLabel, QTabWidget, QVBoxLayout,
-                               QWidget)
+                               QHBoxLayout, QLabel, QMenu, QTabWidget,
+                               QToolButton, QVBoxLayout, QWidget)
 
 import ml
 import photometry
@@ -32,8 +35,28 @@ from isochrones import RGB_MAX_LABEL
 from selection import ellipse_outline
 
 # line colors for the CMD isochrone overlays: dark and mutually
-# distinguishable, so they stand out against the gray/orange star points
+# distinguishable, so they stand out against the gray/black star points
 ISO_COLORS = ("#882255", "#004488", "#117733", "#663399")
+
+# Star markers on the sky and CMD panels: areas in pt^2, drawn with NO edge
+# stroke (STAR_STYLE). Matplotlib's default 1 pt edge in the face color
+# roughly doubles the drawn size of points this small and smears dense CMD
+# features together.
+STAR_S_ALL = 1.3         # unselected stars
+STAR_S_SEL = 2.0         # selected stars
+STAR_S_BG = 2.0          # background-sample stars (sky panel)
+STAR_COLOR_ALL = "0.7"   # gray: context, lighter than selected
+STAR_COLOR_SEL = "k"
+STAR_STYLE = {"linewidths": 0, "edgecolors": "none"}
+# legend swatches of those tiny markers are scaled up to stay legible
+LEGEND_MARKERSCALE = 3.0
+
+# CMD shape: the drawn length of 1 mag on the F814W axis relative to 1 mag on
+# the color axis, as in the reference CMD figures (galaxies/*/CMD_*.pdf: a
+# 3 mag x 7.5 mag panel drawn 612 x 1189 px). The CMD axes box is locked to
+# this at the default limits (set_box_aspect), so window and splitter resizes
+# never stretch the CMD; toolbar zooms keep the box shape.
+CMD_MAG_ASPECT = 0.78
 
 STALE_ALPHA = 0.3
 BAND_ALPHA = 0.08
@@ -214,9 +237,12 @@ class SkyPanel(MplPanel):
         self.ax = self.figure.add_subplot(111)
         self.ax.set_xlabel("RA [deg]")
         self.ax.set_ylabel("Dec [deg]")
-        self._all = self.ax.scatter([], [], s=1, color="0.8")
-        self._sel = self.ax.scatter([], [], s=2, color="C1")
-        self._bg_stars = self.ax.scatter([], [], s=3, color="C3")
+        self._all = self.ax.scatter([], [], s=STAR_S_ALL,
+                                    color=STAR_COLOR_ALL, **STAR_STYLE)
+        self._sel = self.ax.scatter([], [], s=STAR_S_SEL,
+                                    color=STAR_COLOR_SEL, **STAR_STYLE)
+        self._bg_stars = self.ax.scatter([], [], s=STAR_S_BG, color="C3",
+                                         **STAR_STYLE)
         self._ell, = self.ax.plot([], [], color="C0", lw=1.5)
         self._ell_in, = self.ax.plot([], [], color="C0", lw=1.2, ls="--")
         self._pencil_line, = self.ax.plot([], [], color="C2", lw=1.5)
@@ -396,6 +422,11 @@ class SkyPanel(MplPanel):
 class CmdPanel(MplPanel):
     """CMD with the selection box, completeness curves and tip lines."""
 
+    # the axes box's drawn (bottom, top) in figure fractions, whenever it
+    # changes: the locked aspect can shorten the box in a narrow panel, and
+    # the LF panel follows it to keep the magnitude axes aligned
+    magSpanChanged = Signal(float, float)
+
     def __init__(self, constants, parent=None):
         super().__init__((4.0, 5.5), parent, fig_layout=None)
         self.constants = constants
@@ -425,22 +456,35 @@ class CmdPanel(MplPanel):
         row_w.setFixedHeight(BOTTOM_ROW_H)
         row = QHBoxLayout(row_w)
         row.setContentsMargins(4, 0, 4, 0)
+        # the isochrone toggles live in a drop-down menu, one checkable entry
+        # per isochrone, so the row's width (and with it the CMD panel's
+        # minimum width) does not grow with the number of isochrones; the
+        # aspect-locked CMD box needs much less width than a row of checkboxes
+        self.iso_button = QToolButton()
+        self.iso_button.setText("isochrones")
+        self.iso_button.setPopupMode(QToolButton.InstantPopup)
+        self.iso_button.setToolTip(
+            "Overlay isochrones from the galaxy's isochrone file on the CMD, "
+            "shifted by μ. Display only: does not affect the selection or "
+            "the fit.")
+        self._iso_menu = QMenu(self.iso_button)
+        self.iso_button.setMenu(self._iso_menu)
+        self.iso_button.setEnabled(False)   # until set_isochrones fills it
         row.addWidget(self.edge_check)
-        row.addWidget(QLabel("isochrone [M/H]"))
-        self._iso_check_row = QHBoxLayout()
-        self._iso_check_row.setContentsMargins(0, 0, 0, 0)
-        self._iso_check_row.addStretch(1)   # keeps the toggles left-packed
-        row.addLayout(self._iso_check_row, 1)
+        row.addWidget(self.iso_button)
+        row.addStretch(1)
         row.addWidget(QLabel("μ"))
         row.addWidget(self.iso_dm_spin)
         self.layout().addWidget(row_w)
         self.ax.set_title("CMD")
         self.ax.set_xlabel("F606W$_0$ - F814W$_0$")
         self.ax.set_ylabel("F814W$_0$ (color-rectified)")
-        self._all = self.ax.scatter([], [], s=1, color="0.8",
-                                    label="unselected stars")
-        self._sel = self.ax.scatter([], [], s=3, color="C1",
-                                    label="selected stars")
+        self._all = self.ax.scatter([], [], s=STAR_S_ALL,
+                                    color=STAR_COLOR_ALL,
+                                    label="unselected stars", **STAR_STYLE)
+        self._sel = self.ax.scatter([], [], s=STAR_S_SEL,
+                                    color=STAR_COLOR_SEL,
+                                    label="selected stars", **STAR_STYLE)
         self._box, = self.ax.plot([], [], color="C0", lw=1, ls="--",
                                   label="selection box")
         self._comp90, = self.ax.plot([], [], color="0.4", lw=1, ls="--",
@@ -457,15 +501,29 @@ class CmdPanel(MplPanel):
         self._edge_tip_mag = np.nan         # last estimate, for the toggle
         self._isochrones = {}
         self._iso_lines = {}    # label -> Line2D, rebuilt per galaxy
-        self._iso_checks = {}   # label -> QCheckBox in the bottom row
-        self._iso_shorts = {}   # label -> legend/checkbox short form
+        self._iso_checks = {}   # label -> checkable QAction in iso_button
+        self._iso_shorts = {}   # label -> legend/menu short form
         self._iso_rectified = True
         self.iso_dm_spin.valueChanged.connect(self._update_isochrone)
         for line in (self._comp_cut, self._edge_line, self._paper_line):
             line.set_visible(False)
         self.ax.set_xlim(-0.5, 2.5)
         self.ax.set_ylim(*constants["CMD_YLIM"])
+        (x0, x1), (y0, y1) = self.ax.get_xlim(), self.ax.get_ylim()
+        self.ax.set_box_aspect(CMD_MAG_ASPECT * abs(y1 - y0) / abs(x1 - x0))
+        self._mag_span = None
+        self.canvas.mpl_connect("draw_event", self._on_draw)
         self._refresh_legend()
+
+    def _on_draw(self, _event):
+        """Report the axes box's drawn vertical extent when it changes. In a
+        panel too narrow for the locked aspect matplotlib shortens the box
+        (instead of narrowing it), moving it off ALIGN_TOP/ALIGN_BOTTOM."""
+        pos = self.ax.get_position()        # active, aspect-applied box
+        span = (round(pos.y0, 4), round(pos.y1, 4))
+        if span != self._mag_span:
+            self._mag_span = span
+            self.magSpanChanged.emit(*span)
 
     def _refresh_legend(self):
         """Legend restricted to what is actually drawn, so every swatch maps
@@ -476,7 +534,8 @@ class CmdPanel(MplPanel):
                                self._ml.line, self._ml.band,
                                self._paper_line, *self._iso_lines.values())
                    if _drawn(a)]
-        self.ax.legend(handles=handles, loc="upper left", fontsize=7)
+        self.ax.legend(handles=handles, loc="upper left", fontsize=7,
+                       markerscale=LEGEND_MARKERSCALE)
 
     def _apply_edge_line(self):
         """Sync the estimate line to the stored value and the checkbox,
@@ -539,38 +598,33 @@ class CmdPanel(MplPanel):
 
     def set_isochrones(self, isochrones, dm=None):
         """Rebuild the overlay toggles for a freshly loaded galaxy: one
-        checkbox + dark line per isochrone in the file, keeping the checked
-        set where labels carry over. ``dm`` (the galaxy's configured
-        distance modulus) seeds the m - M spinbox; None leaves the user's
-        last value."""
-        checked = {lab for lab, box in self._iso_checks.items()
-                   if box.isChecked()}
-        for box in self._iso_checks.values():
-            self._iso_check_row.removeWidget(box)
-            box.deleteLater()
+        checkable menu entry + dark line per isochrone in the file, keeping
+        the checked set where labels carry over. ``dm`` (the galaxy's
+        configured distance modulus) seeds the m - M spinbox; None leaves
+        the user's last value."""
+        checked = {lab for lab, act in self._iso_checks.items()
+                   if act.isChecked()}
+        self._iso_menu.clear()          # deletes the old actions
         for line in self._iso_lines.values():
             line.remove()
         self._isochrones = dict(isochrones)
         self._iso_checks, self._iso_lines = {}, {}
-        # short form for the checkboxes and legend: the metallicity alone
+        # short form for the menu and legend: the metallicity alone
         # when unambiguous (the usual single-age file), else the full label
         shorts = {lab: lab.split(",")[0] for lab in self._isochrones}
         if len(set(shorts.values())) != len(shorts):
             shorts = {lab: lab for lab in self._isochrones}
         self._iso_shorts = shorts
         for i, lab in enumerate(self._isochrones):
-            box = QCheckBox(shorts[lab].replace("[M/H] = ", ""))
-            box.setToolTip(f"Overlay {lab}. Display only: does not affect "
-                           f"the selection or the fit.")
-            box.setChecked(lab in checked)
-            box.toggled.connect(self._update_isochrone)
-            # insert before the trailing stretch so the toggles stay
-            # left-packed
-            self._iso_check_row.insertWidget(
-                self._iso_check_row.count() - 1, box)
-            self._iso_checks[lab] = box
+            act = self._iso_menu.addAction(shorts[lab])
+            act.setCheckable(True)
+            act.setChecked(lab in checked)
+            act.setToolTip(lab)
+            act.toggled.connect(self._update_isochrone)
+            self._iso_checks[lab] = act
             self._iso_lines[lab], = self.ax.plot(
                 [], [], color=ISO_COLORS[i % len(ISO_COLORS)], lw=1.5)
+        self.iso_button.setEnabled(bool(self._isochrones))
         if dm is not None:
             self.iso_dm_spin.blockSignals(True)
             self.iso_dm_spin.setValue(float(dm))
@@ -671,6 +725,18 @@ class LfEdgePanel(MplPanel):
         self._truth_obs.set_visible(False)
         self.ax.set_ylim(*constants["CMD_YLIM"])
         self._refresh_legend()
+
+    def set_mag_span(self, y0, y1):
+        """Pin the magnitude axis' vertical extent to the CMD box's drawn
+        (bottom, top) figure fractions (CmdPanel.magSpanChanged). The two
+        canvases have the same height, so equal fractions keep the magnitude
+        scales aligned row-for-row. The twin edge axis follows (twinned axes
+        share one position)."""
+        pos = self.ax.get_position(original=True)
+        if (round(pos.y0, 4), round(pos.y1, 4)) == (y0, y1):
+            return
+        self.ax.set_position([pos.x0, y0, pos.width, y1 - y0])
+        self.redraw()
 
     def _bin_changed(self, bw):
         """New histogram bin width: update the shared constants dict (the
