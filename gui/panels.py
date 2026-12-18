@@ -64,8 +64,8 @@ def _tip_errors(outcome):
 def _tip_total_errors(outcome):
     """(minus, plus) total (stat + systematics in quadrature) errors on the
     tip. mu = tip - M_TRGB, so the mu error bars recalculate_distance builds
-    are the same magnitudes; they are None when the tip railed or no
-    resampling ran."""
+    are the same magnitudes; they are None when the tip railed, no jump was
+    detected (b = 0) or no resampling ran."""
     if outcome.mu_minus is None or outcome.mu_plus is None:
         return None
     return float(outcome.mu_minus), float(outcome.mu_plus)

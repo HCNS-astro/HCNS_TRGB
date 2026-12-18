@@ -101,6 +101,8 @@ def score_one(base, path, row, constants, args):
         notes.append("background subtraction skipped")
     if out.railed:
         notes.append(f"railed: {', '.join(map(str, out.railed))}")
+    if out.success and out.no_jump:
+        notes.append("NO TIP DETECTED (b = 0; no distance)")
     rec["warnings"] = " | ".join(n for n in notes if n)
     if not out.success:
         rec["error"] = out.message
