@@ -119,7 +119,9 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.sky_panel)
         splitter.addWidget(self.cmd_panel)
         splitter.addWidget(self.lf_panel)
-        splitter.setSizes([450, 380, 280])
+        # the CMD's aspect-locked box needs only ~300 px at the default
+        # window size; the sky panel gets the rest
+        splitter.setSizes([480, 300, 250])
 
         central = QSplitter(Qt.Horizontal)
         central.addWidget(scroll)
@@ -167,6 +169,8 @@ class MainWindow(QMainWindow):
         self.selection_controls.changed.connect(self._debounce.start)
         self.sky_panel.recentered.connect(self.selection_controls.recenter)
         self.sky_panel.referenceToggled.connect(self._toggle_reference)
+        # keep the LF magnitude axis level with the aspect-locked CMD box
+        self.cmd_panel.magSpanChanged.connect(self.lf_panel.set_mag_span)
         # display-only rebin: the ML fit is unbinned, so no stale marking
         self.lf_panel.binWidthChanged.connect(
             lambda _bw: self._refresh(mark_stale=False))

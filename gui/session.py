@@ -153,6 +153,7 @@ class FitOutcome:
     c: float = np.nan
     fit_range: tuple = (np.nan, np.nan)
     railed: list = field(default_factory=list)
+    no_jump: bool = False            # b = 0: no tip detected, no distance
     edge_seed: float = np.nan
     expected_tip_warning: str = ""
     support_warning: str = ""        # fit window reaches past a data cut
@@ -998,6 +999,7 @@ class GalaxySession:
         out.tip, out.a, out.b, out.c = (float(v) for v in res.x)
         out.fit_range = (float(ml_lo), float(ml_hi))
         out.railed = list(res.railed)
+        out.no_jump = ml.no_jump(res.x)
         in_window = (fit_mag >= ml_lo) & (fit_mag <= ml_hi)
         out.n_fit = (int(in_window.sum()) if mag_w is None
                      else int(round(mag_w[in_window].sum())))
@@ -1089,8 +1091,10 @@ class GalaxySession:
 
         Statistical term preference (pipeline parity): photometric MC CI when
         run, else bootstrap CI, else no error bars. A railed TIP is a corner
-        solution, not a measurement: mu/D stay None. A railed shape
-        parameter (a/b/c on a SHAPE_BOUNDS edge) only warns, since 0 is a
+        solution, not a measurement: mu/D stay None. So does a jump
+        amplitude b = 0 (out.no_jump): the LF has no step at the break, so no
+        tip was detected. Any other railed shape parameter (a/c on a
+        SHAPE_BOUNDS edge, b at its upper bound) only warns, since 0 is a
         legitimate slope value and the tip location still feeds mu.
         """
         c = self.constants
@@ -1100,7 +1104,7 @@ class GalaxySession:
         out.mu = out.mu_minus = out.mu_plus = None
         out.dist_mpc = out.dist_minus = out.dist_plus = None
         out.err_budget = None
-        if "m_trgb" in out.railed:
+        if "m_trgb" in out.railed or out.no_jump:
             return
         # most complete treatment wins: the MCMC posterior folds in the
         # photometric scatter (via the likelihood's error kernel) AND maps

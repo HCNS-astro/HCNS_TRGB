@@ -28,9 +28,13 @@ RANGE_SLOPE_SEEDS = ((0.3, 0.3, 0.3), (0.1, 0.6, 0.3),
 SLOPE_PRIORS = {"a": (0.30, 0.07), "c": (0.30, 0.20)}
 
 # Optimizer bounds on the LF shape parameters (a, b, c); the tip's own bound is
-# the fit range and is prepended per call. 
+# the fit range and is prepended per call. The MCMC uses them as flat priors.
+# b >= 0: 10^b is the RGB-to-bright-side density ratio at the break, so b < 0
+# would be a count DROP going faintward -- an inverted step no TRGB makes.
+# Allowing it let the MCMC wander into a spurious b < 0 mode (typically at the
+# fit window's faint edge). b = 0 is no jump at all: see no_jump.
 SHAPE_BOUNDS = [(0.0, 1.0),    # a : RGB slope (faint side)
-                (-1.0, 3.0),   # b : jump amplitude at the tip
+                (0.0, 3.0),    # b : jump amplitude at the tip
                 (0.0, 1.0)]    # c : AGB slope (bright side)
 
 # fit_trgb_on_grid status code: no usable stars in the window, not optimized.
@@ -145,8 +149,16 @@ def shape_on_bound(x, eps=1e-3):
             if value <= lo + eps or value >= hi - eps]
 
 
+def no_jump(x, eps=1e-3):
+    """True when the jump amplitude b sits on its lower bound (0): the fitted
+    LF has no discontinuity at m_trgb, only a slope change, so no tip was
+    detected and the break location is not a TRGB measurement. Same eps as
+    shape_on_bound, so this implies "b" is in its list."""
+    return bool(x[2] <= SHAPE_BOUNDS[1][0] + eps)
+
+
 def params_on_bound(x, m_bright, m_faint, eps=1e-3):
-    
+
     railed = shape_on_bound(x, eps=eps)
     if x[0] <= m_bright + eps or x[0] >= m_faint - eps:
         railed = ["m_trgb"] + railed
@@ -290,6 +302,10 @@ def fit_trgb_range(data_mags, asts, tip0, m_bright=-numpy.inf,
         if result.railed:
             print(f"WARNING: parameter(s) {', '.join(result.railed)} on the "
                   f"fit bound -- corner solution, not a measurement")
+        if (getattr(result, "status", 0) != EMPTY_WINDOW
+                and no_jump(result.x)):
+            print("WARNING: jump amplitude b = 0 -- no discontinuity at the "
+                  "break, so no TRGB detected; do not quote a distance")
     return result, (m_bright, m_faint)
 
 
